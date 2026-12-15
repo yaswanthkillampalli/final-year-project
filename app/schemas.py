@@ -138,6 +138,93 @@ class MCACompanyInfo(BaseModel):
     )
 
 
+class DomainInfo(BaseModel):
+    """RDAP domain registration and age metadata for recruitment fraud analysis."""
+
+    found: bool = Field(
+        default=False,
+        description="True when RDAP returned a valid registration record for the domain.",
+    )
+    lookup_status: str = Field(
+        default="not_checked",
+        description=(
+            "Status of RDAP domain lookup: 'found', 'not_found', "
+            "'skipped_no_domain', 'skipped_reserved_domain', or 'error'."
+        ),
+    )
+    domain: Optional[str] = Field(
+        default=None,
+        description="Normalized apex domain queried via RDAP (e.g. 'yashcodes.tech').",
+    )
+    domain_source: Optional[str] = Field(
+        default=None,
+        description=(
+            "Source field used to derive the domain: 'company_website', "
+            "'contact_email', 'external_apply_link', or 'source_url'."
+        ),
+    )
+    rdap_url: Optional[str] = Field(
+        default=None,
+        description="RDAP lookup URL queried for this domain.",
+    )
+    ldh_name: Optional[str] = Field(
+        default=None,
+        description="Canonical ASCII domain name (ldhName) from RDAP.",
+    )
+    handle: Optional[str] = Field(
+        default=None,
+        description="Registry domain handle.",
+    )
+    registration_date: Optional[str] = Field(
+        default=None,
+        description="ISO-8601 timestamp when the domain was registered.",
+    )
+    expiration_date: Optional[str] = Field(
+        default=None,
+        description="ISO-8601 timestamp when the domain registration expires.",
+    )
+    last_changed_date: Optional[str] = Field(
+        default=None,
+        description="ISO-8601 timestamp when the domain record was last changed.",
+    )
+    domain_age_days: Optional[int] = Field(
+        default=None,
+        description="Calculated age of the domain in days at lookup time.",
+    )
+    registrar_name: Optional[str] = Field(
+        default=None,
+        description="Accredited registrar name reported in RDAP.",
+    )
+    registrar_iana_id: Optional[str] = Field(
+        default=None,
+        description="IANA Registrar ID reported in RDAP.",
+    )
+    registrant_organization: Optional[str] = Field(
+        default=None,
+        description="Registrant organization name from RDAP vcard, when not redacted.",
+    )
+    registrant_country: Optional[str] = Field(
+        default=None,
+        description="Registrant country code from RDAP vcard, when not redacted.",
+    )
+    abuse_contact_email: Optional[str] = Field(
+        default=None,
+        description="Registrar abuse contact email address.",
+    )
+    status: list[str] = Field(
+        default_factory=list,
+        description="EPP/RDAP domain status codes (e.g. 'client transfer prohibited').",
+    )
+    nameservers: list[str] = Field(
+        default_factory=list,
+        description="Authoritative nameserver hostnames for the domain.",
+    )
+    dnssec_signed: Optional[bool] = Field(
+        default=None,
+        description="Whether DNSSEC delegation signing is enabled.",
+    )
+
+
 class JobDetailsResponse(BaseModel):
     """Strict structured output returned by the job extraction pipeline."""
 
@@ -235,6 +322,10 @@ class JobDetailsResponse(BaseModel):
     mca_company_info: Optional[MCACompanyInfo] = Field(
         default=None,
         description="Official Indian MCA company record matched by employer name, if available.",
+    )
+    domain_info: Optional[DomainInfo] = Field(
+        default=None,
+        description="RDAP domain registration and age metadata for the employer's domain.",
     )
 
 

@@ -1200,3 +1200,211 @@ def test_extract_job_endpoint_includes_mca_company_info(
     assert health["mca_db_connected"] is False
 
 
+# ---------------------------------------------------------------------------
+# Stage 3B: RDAP Domain Lookup tests
+# ---------------------------------------------------------------------------
+
+
+def test_domain_resolution_and_apex_extraction() -> None:
+    from app.domain import extract_registrable_domain, resolve_company_domain
+
+    assert extract_registrable_domain("https://www.yashcodes.tech/careers") == ("yashcodes.tech", False)
+    assert extract_registrable_domain("careers.entrolabs.com") == ("entrolabs.com", False)
+    assert extract_registrable_domain("hr.acme.co.in") == ("acme.co.in", False)
+    assert extract_registrable_domain("http://127.0.0.1:8000/job") == (None, True)
+    assert extract_registrable_domain("shieldsec.example.com") == (None, True)
+
+    # Prefer company_website first
+    assert resolve_company_domain(
+        company_website="https://www.yashcodes.tech",
+        contact_emails=["hr@othercorp.com"],
+        source_url="https://www.linkedin.com/jobs/view/123/",
+        platform="linkedin",
+    ) == ("yashcodes.tech", "company_website", False)
+
+    # Skip free_provider emails and pick corporate email domain
+    assert resolve_company_domain(
+        company_website=None,
+        contact_emails=["scam@gmail.com [free_provider]", "careers@entrolabs.com"],
+        source_url="https://www.linkedin.com/jobs/view/123/",
+        platform="linkedin",
+    ) == ("entrolabs.com", "contact_email", False)
+
+    # Skip Google Forms / ATS links and resolve corporate external apply link
+    assert resolve_company_domain(
+        external_apply_links=[
+            "https://forms.gle/abc",
+            "https://acme.greenhouse.io/jobs/1",
+            "https://careers.yashcodes.tech/apply",
+        ],
+        source_url="https://www.naukri.com/job-listings-123",
+        platform="naukri",
+    ) == ("yashcodes.tech", "external_apply_link", False)
+
+    # Never query job board or ATS host from source_url
+    assert resolve_company_domain(
+        source_url="https://www.linkedin.com/jobs/view/4454244013/",
+        platform="linkedin",
+    ) == (None, None, False)
+    assert resolve_company_domain(
+        source_url="https://acme.wd5.myworkdayjobs.com/Careers/job/123",
+        platform="company_career_page",
+    ) == (None, None, False)
+
+
+@pytest.mark.asyncio
+async def test_lookup_domain_info_rdap_parsing_and_error_handling() -> None:
+    from app.domain import lookup_domain_info
+
+    sample_rdap = {
+        "objectClassName": "domain",
+        "handle": "DO_772cdaaedfc452600b9aca1efb343234-RADIX",
+        "ldhName": "yashcodes.tech",
+        "status": ["client transfer prohibited"],
+        "secureDNS": {"delegationSigned": False},
+        "nameservers": [
+            {"ldhName": "lars.ns.cloudflare.com"},
+            {"ldhName": "kinsley.ns.cloudflare.com"},
+        ],
+        "events": [
+            {"eventAction": "registration", "eventDate": "2026-05-09T04:28:40.023Z"},
+            {"eventAction": "expiration", "eventDate": "2027-05-09T04:28:40.023Z"},
+            {"eventAction": "last changed", "eventDate": "2026-05-14T04:30:05.381Z"},
+        ],
+        "entities": [
+            {
+                "roles": ["registrant"],
+                "vcardArray": [
+                    "vcard",
+                    [
+                        ["version", {}, "text", "4.0"],
+                        ["org", {}, "text", "REDACTED FOR PRIVACY"],
+                        ["adr", {"cc": "IN"}, "text", ["", "", "", "", "MH", "", ""]],
+                    ],
+                ],
+            },
+            {
+                "roles": ["registrar"],
+                "handle": "1913",
+                "publicIds": [{"type": "IANA Registrar ID", "identifier": "1913"}],
+                "vcardArray": [
+                    "vcard",
+                    [
+                        ["version", {}, "text", "4.0"],
+                        ["fn", {}, "text", "Namify Domains Inc"],
+                    ],
+                ],
+                "entities": [
+                    {
+                        "roles": ["abuse"],
+                        "vcardArray": [
+                            "vcard",
+                            [
+                                ["version", {}, "text", "4.0"],
+                                ["email", {}, "text", "abuse@namify.tech"],
+                            ],
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+
+    fake_client = MagicMock()
+    fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+    fake_client.__aexit__ = AsyncMock(return_value=None)
+    fake_client.get = AsyncMock(
+        return_value=SimpleNamespace(status_code=200, json=lambda: sample_rdap)
+    )
+
+    with patch("app.domain.httpx.AsyncClient", return_value=fake_client):
+        info = await lookup_domain_info(
+            company_website="https://yashcodes.tech",
+        )
+
+    assert info.found is True
+    assert info.lookup_status == "found"
+    assert info.domain == "yashcodes.tech"
+    assert info.domain_source == "company_website"
+    assert info.rdap_url == "https://rdap.org/domain/yashcodes.tech"
+    assert info.registrar_name == "Namify Domains Inc"
+    assert info.registrar_iana_id == "1913"
+    assert info.registrant_organization is None  # redacted value filtered out
+    assert info.registrant_country == "IN"
+    assert info.abuse_contact_email == "abuse@namify.tech"
+    assert info.registration_date == "2026-05-09T04:28:40.023Z"
+    assert info.expiration_date == "2027-05-09T04:28:40.023Z"
+    assert info.domain_age_days is not None and info.domain_age_days >= 0
+    assert info.nameservers == ["lars.ns.cloudflare.com", "kinsley.ns.cloudflare.com"]
+    assert info.dnssec_signed is False
+
+    # 404 yields not_found cleanly
+    fake_client.get = AsyncMock(return_value=SimpleNamespace(status_code=404))
+    with patch("app.domain.httpx.AsyncClient", return_value=fake_client):
+        missing = await lookup_domain_info(company_website="https://missing-domain-xyz.com")
+    assert missing.found is False
+    assert missing.lookup_status == "not_found"
+
+    # Reserved/local domain skips RDAP call cleanly
+    reserved = await lookup_domain_info(
+        contact_emails=["jobs@shieldsec.example.com"],
+        source_url="http://127.0.0.1:8000/careers/dev",
+        platform="company_career_page",
+    )
+    assert reserved.found is False
+    assert reserved.lookup_status == "skipped_reserved_domain"
+
+
+def test_extract_job_endpoint_attaches_domain_info(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.schemas import DomainInfo, MCACompanyInfo
+
+    monkeypatch.delenv("MCA_DATABASE_URL", raising=False)
+    monkeypatch.setenv("MCA_DB_PASSWORD", "")
+
+    fake_fetch = FetchResult(
+        html=(
+            "<html><body>"
+            "<h2 class='top-card-layout__title'>Backend Engineer</h2>"
+            "<a class='topcard__org-name-link' href='https://www.linkedin.com/company/yashcodes'>YashCodes</a>"
+            "<div class='show-more-less-html__markup'><p>Contact hr@yashcodes.tech to apply.</p></div>"
+            "</body></html>"
+        ),
+        source_url="https://www.linkedin.com/jobs/view/1234567890/",
+        final_url="https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/1234567890",
+        platform="linkedin",
+        fetched_via="linkedin_guest_api",
+        status_code=200,
+    )
+    fake_mca = MCACompanyInfo(matched=False, lookup_status="not_configured")
+    fake_domain = DomainInfo(
+        found=True,
+        lookup_status="found",
+        domain="yashcodes.tech",
+        domain_source="contact_email",
+        rdap_url="https://rdap.org/domain/yashcodes.tech",
+        registrar_name="Namify Domains Inc",
+        registration_date="2026-05-09T04:28:40.023Z",
+        domain_age_days=220,
+    )
+
+    client = TestClient(app)
+    with (
+        patch("app.main.fetch_job_html", new=AsyncMock(return_value=fake_fetch)),
+        patch("app.main.lookup_company_in_mca", new=AsyncMock(return_value=fake_mca)),
+        patch("app.main.lookup_domain_info", new=AsyncMock(return_value=fake_domain)),
+    ):
+        resp = client.post(
+            "/api/v1/extract-job",
+            json={"url": "https://www.linkedin.com/jobs/view/1234567890/"},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["domain_info"]["found"] is True
+    assert body["domain_info"]["domain"] == "yashcodes.tech"
+    assert body["domain_info"]["registrar_name"] == "Namify Domains Inc"
+
+
+
