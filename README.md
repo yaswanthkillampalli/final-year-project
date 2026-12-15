@@ -12,6 +12,7 @@ app/
 ├── fetcher.py            # Stage 1: shared curl_cffi TLS & Playwright stealth transport
 ├── parser.py             # Stage 2: JSON-LD (extruct), trafilatura + Gemini fallback, ORF enrichment
 ├── mca.py                # Stage 3: PostgreSQL MCA company lookup & fuzzy name matching
+├── domain.py             # Stage 3B: RDAP domain registration & age enrichment (rdap.org)
 └── platforms/            # Per-platform URL, fetch, parse, and enrichment rules
     ├── __init__.py       # Ordered platform registry & URL detection (detect_platform)
     ├── base.py           # PlatformRules contract, FetchResult/FetchTransport, shared helpers
@@ -126,7 +127,7 @@ Request body:
 }
 ```
 
-Returns `JobDetailsResponse` (`200 OK`, including `mca_company_info` matched from the PostgreSQL `companies` table) or structured JSON error (`422` for invalid/expired/unparseable URLs, `502` when blocked upstream).
+Returns `JobDetailsResponse` (`200 OK`, including `mca_company_info` matched from the PostgreSQL `companies` table and `domain_info` fetched via RDAP `https://rdap.org/domain/<domain>`) or structured JSON error (`422` for invalid/expired/unparseable URLs, `502` when blocked upstream).
 
 ## Running Tests
 

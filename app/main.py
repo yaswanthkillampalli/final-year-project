@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -13,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 load_dotenv()
 
+from app.domain import lookup_domain_info  # noqa: E402
 from app.fetcher import JobFetcherError, fetch_job_html  # noqa: E402
 from app.mca import (  # noqa: E402
     check_mca_db_health,
@@ -137,11 +139,22 @@ async def health_check() -> HealthResponse:
     tags=["Extraction"],
 )
 async def extract_job(payload: JobExtractRequest) -> JobDetailsResponse:
-    """Fetch a job posting URL, extract structured metadata, and verify company in MCA DB."""
+    """Fetch a job posting URL, extract metadata, and enrich with MCA & RDAP domain info."""
     fetch_result = await fetch_job_html(payload.url)
     details = await parse_job_details(fetch_result)
-    details.mca_company_info = await lookup_company_in_mca(
-        details.company_name,
-        job_location=details.job_location,
+    mca_info, domain_info = await asyncio.gather(
+        lookup_company_in_mca(
+            details.company_name,
+            job_location=details.job_location,
+        ),
+        lookup_domain_info(
+            company_website=details.company_website,
+            contact_emails=details.contact_emails,
+            external_apply_links=details.external_apply_links,
+            source_url=details.source_url,
+            platform=details.platform,
+        ),
     )
+    details.mca_company_info = mca_info
+    details.domain_info = domain_info
     return details

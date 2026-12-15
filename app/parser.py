@@ -502,7 +502,7 @@ async def _parse_with_gemini(
             "Set asks_for_money_or_deposit to true ONLY if the posting requests any "
             "registration fee, security deposit, training charge, equipment fee, or upfront "
             "payment from candidates (do not treat standard payroll direct deposit as a fee). "
-            "Always leave mca_company_info as null."
+            "Always leave mca_company_info and domain_info as null."
         ),
     )
 
