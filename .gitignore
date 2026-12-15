@@ -1,0 +1,26 @@
+# Local database assets
+/database/mca_master_data.db
+
+# Environment & secrets (NEVER commit .env)
+.env
+.env.*
+!.env.example
+
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Transient browser/runtime logs & OS/IDE files
+debug.log
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
